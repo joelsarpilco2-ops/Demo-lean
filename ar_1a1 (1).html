@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AR 1:1 · Lean Construction</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+body{margin:0;font:15px/1.5 system-ui,sans-serif;background:#f2f4f6;color:#14212e}
+#home{padding:24px;max-width:560px;margin:auto}h1{font-size:22px;margin:0 0 8px}
+#go{background:#f5c400;border:0;border-radius:10px;padding:16px 26px;font-size:18px;font-weight:700;margin:14px 0}
+#msg{font-size:14px;color:#c8312b;white-space:pre-line}small{color:#566676}
+#ov{position:fixed;inset:0;display:none;pointer-events:none;font-size:14px}
+.ui{pointer-events:auto;background:#14212ee8;color:#fff;border-radius:10px;padding:10px 12px;position:absolute}
+#st{top:10px;left:10px;right:10px}#pn{left:10px;right:10px;bottom:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#fi{left:10px;right:10px;bottom:150px;background:#fffffff2;color:#14212e;display:none}
+#pn button,#pn select{background:#f5c400;border:0;border-radius:8px;padding:10px 12px;font-weight:600;font-size:14px}
+#pn .x{background:#c8312b;color:#fff}#day{flex:1;min-width:140px}
+</style></head><body>
+<div id="home"><h1>Edificio en AR a escala real</h1>
+<p>Coloca el edificio en el piso, camina alrededor o dentro de él, y toca una columna, viga o muro para ver cuánto demora construirlo.</p>
+<div style="background:#fff;border:1px solid #d9dfe5;border-radius:10px;padding:12px;margin:10px 0;font-size:14px"><b>Modo</b><br>
+<label><input type="radio" name="md" value="b" checked> Edificio 3D a escala real</label><br>
+<label><input type="radio" name="md" value="p"> Plano 2D sobre el piso (replanteo)</label>
+<div id="pf" style="display:none;margin-top:10px;line-height:2">Archivo del plano: <input type="file" id="fl" accept=".dxf,.pdf,.png,.jpg,.jpeg"><br>
+<small>Sin archivo se usa un plano de ejemplo (planta de 12 × 8 m).</small><br>
+Unidades del DXF: <select id="un"><option value="1">metros</option><option value="0.01">centímetros</option><option value="0.001">milímetros</option></select><br>
+Ancho real del PDF o imagen (m): <input id="wm" type="number" value="12" step="any" style="width:70px"><br>
+Punto A del plano (m): x <input id="ax" type="number" value="0" step="any" style="width:60px"> y <input id="ay" type="number" value="0" step="any" style="width:60px"><br>
+Punto B del plano (m): x <input id="bx" type="number" value="3" step="any" style="width:60px"> y <input id="by" type="number" value="0" step="any" style="width:60px"></div></div>
+<button id="go">Iniciar AR 1:1</button><div id="msg"></div>
+<small>Requiere un celular <b>Android</b> con <b>Chrome</b> y «Servicios de Google Play para RA». No funciona en iPhone. Las duraciones son datos de ejemplo.</small></div>
+<div id="ov">
+<div class="ui" id="st">Apunta al piso y mueve el celular. Cuando aparezca el anillo amarillo, toca la pantalla para colocar el centro del edificio.</div>
+<div class="ui" id="fi"></div>
+<div class="ui" id="pn">
+<button id="pl">▶ Construir</button><input type="range" id="day" min="0" max="66" step="0.1" value="66"><b id="dl">Día 66</b>
+<select id="sc"><option value="1">Escala 1:1 (real)</option><option value="0.05">1:20 (maqueta)</option></select>
+<button id="rt">↻ Girar</button><button id="rp">Reubicar</button><button class="x" id="ex">Salir</button></div></div>
+<script>
+const $=id=>document.getElementById(id);
+const R=new THREE.WebGLRenderer({antialias:true,alpha:true});R.xr.enabled=true;R.setPixelRatio(devicePixelRatio);R.setSize(innerWidth,innerHeight);
+const S=new THREE.Scene(),C=new THREE.PerspectiveCamera(),rc=new THREE.Raycaster();
+S.add(new THREE.HemisphereLight(0xffffff,0x889099,1.1));const L=new THREE.DirectionalLight(0xffffff,.8);L.position.set(2,6,3);S.add(L);
+const G=new THREE.Group();G.visible=false;S.add(G);
+const ret=new THREE.Mesh(new THREE.RingGeometry(.12,.17,32).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0xf5c400}));ret.matrixAutoUpdate=false;ret.visible=false;S.add(ret);
+/* Edificio en metros: 12 x 8 m, 3 niveles de 3 m */
+const EL=[],H=3,W=12,D=8,PH={c:0x8a7f72,e:0xb9bec4,m:0xd98f4e,f:0x5aa9d6},FN={c:'Cimentación',e:'Estructura',m:'Muros de albañilería',f:'Fachada vidriada'};
+function add(name,w,h,d,x,y,z,ph,fl,s,e,vol){const g=new THREE.BoxGeometry(w,h,d);g.translate(0,h/2,0);
+  const m=new THREE.Mesh(g,new THREE.MeshLambertMaterial({color:PH[ph],transparent:ph==='f',opacity:ph==='f'?.35:1}));m.position.set(x,y,z);G.add(m);
+  const o={m,name,ph,fl,s,e,vol:vol?w*h*d:0};m.userData=o;EL.push(o)}
+add('Losa de cimentación',W+1,.5,D+1,0,-.5,0,'c',-1,0,8,1);
+for(let f=0;f<3;f++){const y=f*H,s=8+10*f,e=s+8;
+  for(const x of[-5,0,5])for(const z of[-3,3])add(`Columna C-${f+1}${x/5+2}${z>0?'B':'A'}`,.5,H-.5,.5,x,y,z,'e',f,s,e-2,1);
+  for(const z of[-3,3])add(`Viga V-${f+1}${z>0?'B':'A'}`,W,.5,.4,0,y+H-1,z,'e',f,s+3,e-1,1);
+  add(`Losa nivel ${f+1}`,W,.3,D,0,y+H-.3,0,'e',f,s+4,e,1);
+  add(`Muro posterior N${f+1}`,W,H-.5,.2,0,y,-D/2+.1,'m',f,6+s,14+s,0);
+  add(`Muro lateral izq. N${f+1}`,.2,H-.5,D,-W/2+.1,y,0,'m',f,6+s,14+s,0);
+  add(`Muro lateral der. N${f+1}`,.2,H-.5,D,W/2-.1,y,0,'m',f,6+s,14+s,0);
+  add(`Fachada vidriada N${f+1}`,W,H-.5,.1,0,y,D/2,'f',f,18+s,26+s,0)}
+let day=66,playing=false,placed=false,lastHit=null,hitSrc=null,sel=null,rot=0,sc=1,last=0;
+function apply(){for(const o of EL){const p=Math.min(1,Math.max(0,(day-o.s)/(o.e-o.s)));o.m.visible=p>0;o.m.scale.y=Math.max(.001,p)}
+  $('dl').textContent='Día '+Math.floor(day);$('day').value=day;if(sel)show(sel,true)}
+function show(o,keep){if(sel&&sel!==o)sel.m.material.emissive&&sel.m.material.emissive.setHex(0);const f=$('fi');
+  if(!o){sel=null;f.style.display='none';return}sel=o;o.m.material.emissive.setHex(0x553300);
+  const d=o.e-o.s,es=day<o.s?'Por ejecutar':day>=o.e?'Terminado':'En ejecución';
+  f.innerHTML=`<b>${o.name}</b><br>Fase: ${FN[o.ph]} · ${o.fl<0?'Cimiento':'Nivel '+(o.fl+1)}<br><b>Duración programada: ${d} días</b> (del día ${o.s} al ${o.e})<br>Estado en el día ${Math.floor(day)}: ${es}`+(o.vol?`<br>Concreto: ${o.vol.toFixed(2)} m³`:'');f.style.display='block'}
+function onSel(e){if(mode==='p')return onPlan();
+  if(!placed){if(!lastHit)return;G.position.setFromMatrixPosition(new THREE.Matrix4().fromArray(lastHit));G.rotation.y=rot;G.scale.setScalar(sc);G.visible=true;placed=true;ret.visible=false;
+    $('st').textContent='Edificio colocado. Camina alrededor o dentro. Toca una pieza para ver su duración.';apply();return}
+  const rs=R.xr.getReferenceSpace(),p=e.frame.getPose(e.inputSource.targetRaySpace,rs);if(!p)return;
+  const m=new THREE.Matrix4().fromArray(p.transform.matrix);
+  rc.set(new THREE.Vector3().setFromMatrixPosition(m),new THREE.Vector3(0,0,-1).transformDirection(m));
+  const h=rc.intersectObjects(EL.filter(x=>x.m.visible).map(x=>x.m))[0];show(h?h.object.userData:null)}
+document.querySelectorAll('.ui').forEach(e=>e.addEventListener('beforexrselect',ev=>ev.preventDefault()));
+$('day').oninput=e=>{day=+e.target.value;apply()};
+$('pl').onclick=()=>{if(day>=66)day=0;playing=!playing;$('pl').textContent=playing?'❚❚ Pausar':'▶ Construir'};
+$('sc').onchange=e=>{sc=+e.target.value;G.scale.setScalar(sc)};
+$('rt').onclick=()=>{rot+=Math.PI/12;G.rotation.y=rot};
+$('rp').onclick=()=>{placed=false;G.visible=false;show(null);if(mode==='p')resetPlan();$('st').textContent='Apunta al piso y toca para colocar el centro del edificio.'};
+$('ex').onclick=()=>{const s=R.xr.getSession();if(s)s.end()};
+R.setAnimationLoop((t,f)=>{
+  if(playing){day=Math.min(66,day+(t-last)/1000*4);if(day>=66){playing=false;$('pl').textContent='▶ Construir'}apply()}last=t;
+  if(f&&hitSrc){const h=f.getHitTestResults(hitSrc);if(h.length){lastHit=h[0].getPose(R.xr.getReferenceSpace()).transform.matrix;ret.matrix.fromArray(lastHit);ret.visible=!placed}else{lastHit=null;ret.visible=false}}
+  R.render(S,C)});
+/* ---------- Plano 2D para replanteo ---------- */
+let mode='b',pstep=0,PA=null,PB=null;const PG=new THREE.Group();PG.visible=false;S.add(PG);const marks=[];
+pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+document.querySelectorAll('input[name=md]').forEach(r=>r.onchange=()=>{$('pf').style.display=document.querySelector('input[name=md]:checked').value==='p'?'block':'none'});
+function ribbon(segs,w){const pos=[];for(const[x1,y1,x2,y2]of segs){const dx=x2-x1,dy=y2-y1,l=Math.hypot(dx,dy)||1e-6,nx=-dy/l*w/2,ny=dx/l*w/2;
+  const A=[x1+nx,y1+ny],B=[x1-nx,y1-ny],Cc=[x2-nx,y2-ny],Dd=[x2+nx,y2+ny];for(const q of[A,B,Cc,A,Cc,Dd])pos.push(q[0],.02,-q[1])}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));return new THREE.Mesh(g,new THREE.MeshBasicMaterial({color:0xffd400,side:THREE.DoubleSide}))}
+function ejemplo(){const s=[],r=(a,b,c,d)=>s.push([a,b,c,b],[c,b,c,d],[c,d,a,d],[a,d,a,b]);r(0,0,12,8);r(.2,.2,11.8,7.8);
+  for(const x of[1,6,11])for(const y of[1,7])r(x-.25,y-.25,x+.25,y+.25);for(const x of[1,6,11])s.push([x,-1.5,x,9.5]);for(const y of[1,7])s.push([-1.5,y,13.5,y]);return s}
+function dxf(txt,k){const L=txt.split(/\r?\n/),E=[];let cur=null;
+  for(let i=0;i+1<L.length;i+=2){const c=+L[i].trim(),v=L[i+1].trim();if(c===0){cur={t:v,d:[]};E.push(cur)}else if(cur)cur.d.push([c,v])}
+  const O=[];let sec='',pv=null;const num=(d,c)=>{const q=d.find(x=>x[0]===c);return q?+q[1]:0};
+  const poly=(p,cl)=>{for(let i=0;i+1<p.length;i++)O.push([p[i][0]*k,p[i][1]*k,p[i+1][0]*k,p[i+1][1]*k]);if(cl&&p.length>2)O.push([p[p.length-1][0]*k,p[p.length-1][1]*k,p[0][0]*k,p[0][1]*k])};
+  for(const e of E){
+    if(e.t==='SECTION'){sec=(e.d.find(x=>x[0]===2)||[0,''])[1];continue}if(e.t==='ENDSEC'){sec='';continue}if(sec!=='ENTITIES')continue;
+    if(e.t==='LINE')O.push([num(e.d,10)*k,num(e.d,20)*k,num(e.d,11)*k,num(e.d,21)*k]);
+    else if(e.t==='LWPOLYLINE'){const p=[];let x=null;for(const[c,v]of e.d){if(c===10)x=+v;else if(c===20&&x!==null){p.push([x,+v]);x=null}}poly(p,(num(e.d,70)&1)===1)}
+    else if(e.t==='CIRCLE'||e.t==='ARC'){const cx=num(e.d,10),cy=num(e.d,20),r=num(e.d,40);let a0=0,a1=360;if(e.t==='ARC'){a0=num(e.d,50);a1=num(e.d,51);if(a1<=a0)a1+=360}
+      const n=Math.max(8,Math.round((a1-a0)/10)),p=[];for(let j=0;j<=n;j++){const a=(a0+(a1-a0)*j/n)*Math.PI/180;p.push([cx+r*Math.cos(a),cy+r*Math.sin(a)])}poly(p,false)}
+    else if(e.t==='POLYLINE'){pv=[];pv.cl=(num(e.d,70)&1)===1}
+    else if(e.t==='VERTEX'&&pv)pv.push([num(e.d,10),num(e.d,20)]);
+    else if(e.t==='SEQEND'&&pv){poly(pv,pv.cl);pv=null}}
+  return O}
+async function buildPlan(){PG.clear();const f=$('fl').files[0],ext=f?f.name.split('.').pop().toLowerCase():'ej';let o;
+  if(ext==='ej')o=ribbon(ejemplo(),.04);
+  else if(ext==='dxf'){const s=dxf(await f.text(),+$('un').value);if(!s.length)throw new Error('El DXF no tiene líneas, polilíneas, círculos ni arcos legibles (los bloques, textos y splines no se leen). Si es DXF binario, guárdalo como ASCII.');o=ribbon(s,.04)}
+  else if(['pdf','png','jpg','jpeg'].includes(ext)){let c;
+    if(ext==='pdf'){const pg=await(await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise).getPage(1),vp=pg.getViewport({scale:2});c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;await pg.render({canvasContext:c.getContext('2d'),viewport:vp}).promise}
+    else{const im=new Image();im.src=URL.createObjectURL(f);await im.decode();c=document.createElement('canvas');c.width=im.width;c.height=im.height;c.getContext('2d').drawImage(im,0,0)}
+    const Wm=+$('wm').value,Hm=Wm*c.height/c.width;o=new THREE.Mesh(new THREE.PlaneGeometry(Wm,Hm).rotateX(-Math.PI/2).translate(Wm/2,.02,-Hm/2),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(c),transparent:true,opacity:.75,side:THREE.DoubleSide}))}
+  else throw new Error('Formato .'+ext+' no admitido. Usa DXF, PDF, PNG o JPG.');
+  PG.add(o)}
+function resetPlan(){pstep=0;PA=PB=null;PG.visible=false;placed=false;marks.forEach(m=>S.remove(m));marks.length=0;
+  $('st').textContent='Toca el punto A en el piso, el que corresponde al punto A de tu plano ('+$('ax').value+', '+$('ay').value+' m).'}
+function mark(P){const m=new THREE.Mesh(new THREE.CylinderGeometry(.02,.02,.4),new THREE.MeshBasicMaterial({color:0xc8312b}));m.position.copy(P).add(new THREE.Vector3(0,.2,0));S.add(m);marks.push(m)}
+function onPlan(){if(!lastHit)return;const P=new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(lastHit));
+  if(pstep===0){PA=P;mark(P);pstep=1;$('st').textContent='Ahora toca el punto B en el piso, el que corresponde al punto B del plano ('+$('bx').value+', '+$('by').value+' m).'}
+  else if(pstep===1){PB=P;mark(P);pstep=2;placed=true;ret.visible=false;
+    const a=new THREE.Vector3(+$('ax').value,0,-$('ay').value),b=new THREE.Vector3(+$('bx').value,0,-$('by').value),v=b.clone().sub(a),w=new THREE.Vector3(PB.x-PA.x,0,PB.z-PA.z);
+    const psi=u=>Math.atan2(-u.z,u.x),th=psi(w)-psi(v);PG.rotation.y=th;PG.position.copy(PA).sub(a.clone().applyAxisAngle(new THREE.Vector3(0,1,0),th));PG.position.y=PA.y;PG.visible=true;
+    $('st').textContent=`Plano alineado. Distancia A-B medida: ${w.length().toFixed(2)} m · en el plano: ${v.length().toFixed(2)} m · diferencia: ${((w.length()-v.length())*100).toFixed(0)} cm. Camina sobre las líneas.`}}
+(async()=>{let ok=false;try{ok=navigator.xr&&await navigator.xr.isSessionSupported('immersive-ar')}catch(e){}
+  if(!ok)$('msg').textContent='Este navegador o celular no permite AR WebXR. Usa Chrome en un Android compatible con ARCore.'})();
+$('go').onclick=async()=>{$('msg').textContent='';mode=document.querySelector('input[name=md]:checked').value;['pl','day','dl','sc','rt'].forEach(i=>$(i).style.display='');
+  try{if(mode==='p')await buildPlan()}catch(e){$('msg').textContent='No se pudo leer el plano: '+e.message;return}
+  try{$('ov').style.display='block';
+    const s=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['hit-test'],optionalFeatures:['dom-overlay'],domOverlay:{root:$('ov')}});
+    document.body.appendChild(R.domElement);await R.xr.setSession(s);
+    const vs=await s.requestReferenceSpace('viewer');hitSrc=await s.requestHitTestSource({space:vs});
+    s.addEventListener('select',onSel);
+    s.addEventListener('end',()=>{hitSrc=null;placed=false;G.visible=false;ret.visible=false;$('ov').style.display='none';R.domElement.remove()});
+    if(mode==='p'){['pl','day','dl','sc','rt'].forEach(i=>$(i).style.display='none');resetPlan()}else apply();
+  }catch(e){$('ov').style.display='none';$('msg').textContent='No se pudo iniciar la AR ('+(e.name||'error')+'): '+(e.message||'')+'\nRevisa que uses Chrome en Android con «Servicios de Google Play para RA» instalado.'}};
+</script></body></html>
